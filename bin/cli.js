@@ -113,7 +113,9 @@ async function processAudioFile(audioPath, updateMetadataFlag, prompt, mergeStra
         console.log("\nMerged metadata:");
         console.log(JSON.stringify((0, id3MetadataHelpers_1.formatMetadataForLog)(mergedMetadata), null, 2));
         // Write metadata to file
-        await (0, musicTaggerService_1.writeMetadata)(audioPath, mergedMetadata, mergeStrategy);
+        await (0, musicTaggerService_1.writeMetadata)(audioPath, mergedMetadata, mergeStrategy, {
+            preMerged: true,
+        });
         console.log("Metadata update completed successfully");
     }
     else {
