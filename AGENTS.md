@@ -44,3 +44,16 @@ AI Music Tagger is a desktop application and CLI utility designed for automated,
 2. **Main-Process Restriction**: All network requests and local filesystem writes MUST run in the Main process. The React Renderer is strictly sandboxed.
 3. **Environment Isolation**: Mock analysis modes and local/dev testing routes must be strictly guarded by `import.meta.env.DEV` or `app.isPackaged` checks so they never leak into production builds.
 4. **Non-Destructive Tagging**: By default, preserve existing audio tags unless the user has explicitly selected an "overwrite" or "merge" policy in settings.
+
+---
+
+## ✅ Local Verification
+
+Before pushing a branch or opening a pull request, run the exact quality gates enforced by `.github/workflows/ci.yml` locally and verify that all three succeed with a zero exit code:
+
+```bash
+npm run lint
+npm run typecheck
+npm run package
+```
+
