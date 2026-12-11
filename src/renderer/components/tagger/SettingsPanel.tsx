@@ -107,15 +107,17 @@ export function SettingsPanel({
                           className="pr-9 text-xs"
                         />
                         <Button
+                          type="button"
                           variant="ghost"
                           size="icon"
                           className="absolute right-0 top-0 h-full w-9 text-muted-foreground"
                           onClick={() => setShowKey((p) => !p)}
+                          aria-label={showKey ? "Hide API key" : "Show API key"}
                         >
                           {showKey ? (
-                            <EyeOff className="h-3.5 w-3.5" />
+                            <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
                           ) : (
-                            <Eye className="h-3.5 w-3.5" />
+                            <Eye className="h-3.5 w-3.5" aria-hidden="true" />
                           )}
                         </Button>
                       </div>

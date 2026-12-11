@@ -52,13 +52,15 @@ export function FileQueueList({ files, onRemove, disabled }: FileQueueListProps)
                   {STATUS_LABELS[file.status]}
                 </Badge>
                 <Button
+                  type="button"
                   variant="ghost"
                   size="icon"
                   className="h-5 w-5 text-muted-foreground hover:text-destructive"
                   onClick={() => onRemove(file.id)}
                   disabled={disabled || file.status === "analyzing"}
+                  aria-label={`Remove ${file.name} from queue`}
                 >
-                  <X className="h-3 w-3" />
+                  <X className="h-3 w-3" aria-hidden="true" />
                 </Button>
               </div>
             </div>

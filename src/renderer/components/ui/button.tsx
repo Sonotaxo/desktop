@@ -30,11 +30,29 @@ const buttonVariants = cva(
   },
 );
 
-export interface ButtonProps
-  extends React.ButtonHTMLAttributes<HTMLButtonElement>,
-    VariantProps<typeof buttonVariants> {
-  asChild?: boolean;
-}
+type ButtonBaseProps = React.ButtonHTMLAttributes<HTMLButtonElement> &
+  Omit<VariantProps<typeof buttonVariants>, "size">;
+
+type AccessibleNameProps =
+  | { "aria-label": string; "aria-labelledby"?: string }
+  | { "aria-label"?: string; "aria-labelledby": string };
+
+type NonIconButtonSize = Exclude<VariantProps<typeof buttonVariants>["size"], "icon">;
+
+export type ButtonProps =
+  | (ButtonBaseProps & {
+      size?: NonIconButtonSize;
+      asChild?: boolean;
+    })
+  | (ButtonBaseProps & {
+      size: "icon";
+      asChild: true;
+    })
+  | (ButtonBaseProps &
+      AccessibleNameProps & {
+        size: "icon";
+        asChild?: false;
+      });
 
 const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
   ({ className, variant, size, asChild = false, ...props }, ref) => {
