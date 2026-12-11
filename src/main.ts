@@ -1,5 +1,6 @@
-import { app, BrowserWindow, ipcMain, dialog, shell } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, shell, type IpcMainInvokeEvent } from 'electron';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import started from 'electron-squirrel-startup';
 import {
   analyzeSong,
@@ -20,35 +21,104 @@ if (started) {
   app.quit();
 }
 
+const getDevServerUrl = (): string | undefined =>
+  typeof MAIN_WINDOW_VITE_DEV_SERVER_URL !== 'undefined' && MAIN_WINDOW_VITE_DEV_SERVER_URL
+    ? MAIN_WINDOW_VITE_DEV_SERVER_URL
+    : undefined;
+
+const getTrustedRendererIndexPath = (): string => {
+  const rendererName =
+    typeof MAIN_WINDOW_VITE_NAME !== 'undefined' && MAIN_WINDOW_VITE_NAME
+      ? MAIN_WINDOW_VITE_NAME
+      : 'main_window';
+  return path.resolve(__dirname, `../renderer/${rendererName}/index.html`);
+};
+
+const isTrustedAppUrl = (rawUrl: string | undefined): boolean => {
+  if (!rawUrl || typeof rawUrl !== 'string') {
+    return false;
+  }
+
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(rawUrl);
+  } catch {
+    return false;
+  }
+
+  const devServerUrl = getDevServerUrl();
+  if (devServerUrl) {
+    try {
+      const trustedDevUrl = new URL(devServerUrl);
+      return trustedDevUrl.origin !== 'null' && parsedUrl.origin === trustedDevUrl.origin;
+    } catch {
+      return false;
+    }
+  }
+
+  if (parsedUrl.protocol !== 'file:') {
+    return false;
+  }
+
+  try {
+    const requestedPath = path.resolve(fileURLToPath(parsedUrl));
+    const trustedPath = getTrustedRendererIndexPath();
+    if (process.platform === 'win32') {
+      return requestedPath.toLowerCase() === trustedPath.toLowerCase();
+    }
+    return requestedPath === trustedPath;
+  } catch {
+    return false;
+  }
+};
+
+type SecureIpcHandler<TArgs extends unknown[], TResult> = (
+  event: IpcMainInvokeEvent,
+  ...args: TArgs
+) => TResult | Promise<TResult>;
+
+const registerSecureIpcHandler = <TArgs extends unknown[], TResult>(
+  channel: string,
+  handler: SecureIpcHandler<TArgs, TResult>
+): void => {
+  ipcMain.handle(channel, async (event, ...args) => {
+    const senderUrl = event?.senderFrame?.url;
+    if (!isTrustedAppUrl(senderUrl)) {
+      throw new Error(`Unauthorized IPC call on channel "${channel}" from untrusted origin`);
+    }
+    return handler(event, ...(args as TArgs));
+  });
+};
+
 // IPC Handlers
-ipcMain.handle('analyze-file', async (_, filePath: string, prompt?: string) => {
+registerSecureIpcHandler('analyze-file', async (_, filePath: string, prompt?: string) => {
   return analyzeSong(filePath, prompt);
 });
 
-ipcMain.handle('test-api-key', async (_, apiKey: string) => {
+registerSecureIpcHandler('test-api-key', async (_, apiKey: string) => {
   return testApiKey(apiKey);
 });
 
-ipcMain.handle('open-external', async (_, url: string) => {
+registerSecureIpcHandler('open-external', async (_, url: string) => {
   return shell.openExternal(url);
 });
 
-ipcMain.handle('read-tags', async (_, filePath: string) => {
+registerSecureIpcHandler('read-tags', async (_, filePath: string) => {
   return readMetadata(filePath);
 });
 
-ipcMain.handle('has-been-analyzed', async (_, filePath: string) => {
+registerSecureIpcHandler('has-been-analyzed', async (_, filePath: string) => {
   return hasBeenAnalyzed(filePath);
 });
 
-ipcMain.handle(
+registerSecureIpcHandler(
   'write-tags',
   async (_, filePath: string, metadata: unknown, mergeStrategy?: string) => {
     return writeMetadata(filePath, metadata, (mergeStrategy as any) ?? 'keep-existing');
   }
 );
 
-ipcMain.handle(
+registerSecureIpcHandler(
   'write-tags-from-analysis',
   async (
     _,
@@ -62,15 +132,15 @@ ipcMain.handle(
   }
 );
 
-ipcMain.handle('read-analysis-from-file', async (_, filePath: string) => {
+registerSecureIpcHandler('read-analysis-from-file', async (_, filePath: string) => {
   return readAnalysisFromFile(filePath);
 });
 
-ipcMain.handle('write-analysis-to-file', async (_, filePath: string, analysis: unknown) => {
+registerSecureIpcHandler('write-analysis-to-file', async (_, filePath: string, analysis: unknown) => {
   return writeAnalysisToFile(filePath, analysis as any);
 });
 
-ipcMain.handle('select-files', async () => {
+registerSecureIpcHandler('select-files', async () => {
   const result = await dialog.showOpenDialog({
     properties: ['openFile', 'multiSelections'],
     filters: [
@@ -83,7 +153,7 @@ ipcMain.handle('select-files', async () => {
   return result.canceled ? [] : result.filePaths;
 });
 
-ipcMain.handle('select-directory', async () => {
+registerSecureIpcHandler('select-directory', async () => {
   const result = await dialog.showOpenDialog({
     properties: ['openDirectory'],
   });
@@ -93,15 +163,15 @@ ipcMain.handle('select-directory', async () => {
   return findAudioFiles(result.filePaths[0]);
 });
 
-ipcMain.handle('expand-paths', async (_, paths: string[]) => {
+registerSecureIpcHandler('expand-paths', async (_, paths: string[]) => {
   return expandPaths(paths);
 });
 
-ipcMain.handle('get-settings', () => {
+registerSecureIpcHandler('get-settings', () => {
   return getSettings();
 });
 
-ipcMain.handle('set-settings', (_, settings: unknown) => {
+registerSecureIpcHandler('set-settings', (_, settings: unknown) => {
   return setSettings(settings as any);
 });
 
@@ -119,16 +189,30 @@ const createWindow = () => {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
     },
   });
 
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+
+  mainWindow.webContents.on('will-navigate', (event, navigationUrl) => {
+    if (!isTrustedAppUrl(navigationUrl)) {
+      event.preventDefault();
+    }
+  });
+
+  mainWindow.webContents.on('will-redirect', (event, redirectUrl) => {
+    if (!isTrustedAppUrl(redirectUrl)) {
+      event.preventDefault();
+    }
+  });
+
   // and load the index.html of the app.
-  if (MAIN_WINDOW_VITE_DEV_SERVER_URL) {
-    mainWindow.loadURL(MAIN_WINDOW_VITE_DEV_SERVER_URL);
+  const devServerUrl = getDevServerUrl();
+  if (devServerUrl) {
+    mainWindow.loadURL(devServerUrl);
   } else {
-    mainWindow.loadFile(
-      path.join(__dirname, `../renderer/${MAIN_WINDOW_VITE_NAME}/index.html`),
-    );
+    mainWindow.loadFile(getTrustedRendererIndexPath());
   }
 
   // Open DevTools only in development
