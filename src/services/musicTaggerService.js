@@ -37,6 +37,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.hasBeenAnalyzed = hasBeenAnalyzed;
+exports.checkHasBeenAnalyzedBatch = checkHasBeenAnalyzedBatch;
 exports.analyzeSong = analyzeSong;
 exports.testApiKey = testApiKey;
 exports.readMetadata = readMetadata;
@@ -79,6 +80,24 @@ async function hasBeenAnalyzed(audioPath) {
     }
     return false;
 }
+async function checkHasBeenAnalyzedBatch(audioPaths, concurrency = 8) {
+    if (audioPaths.length === 0) {
+        return [];
+    }
+    const limit = Math.max(1, Math.min(Math.floor(concurrency) || 1, audioPaths.length));
+    const results = new Array(audioPaths.length);
+    let nextIndex = 0;
+    async function worker() {
+        while (nextIndex < audioPaths.length) {
+            const currentIndex = nextIndex++;
+            const audioPath = audioPaths[currentIndex];
+            const isAnalyzed = await hasBeenAnalyzed(audioPath);
+            results[currentIndex] = { path: audioPath, isAnalyzed };
+        }
+    }
+    await Promise.all(Array.from({ length: limit }, () => worker()));
+    return results;
+}
 function checkIsLocalDev() {
     if (electron_1.app && !electron_1.app.isPackaged) {
         return true;
@@ -104,6 +123,23 @@ function validateFilePath(filePath) {
         throw new Error(`Invalid file type: ${ext}. Supported: ${types_1.AUDIO_EXTENSIONS.join(", ")}`);
     }
     if (!fs.existsSync(resolved)) {
+        throw new Error(`File not found: ${resolved}`);
+    }
+    return resolved;
+}
+async function validateFilePathAsync(filePath) {
+    const resolved = path.resolve(filePath);
+    if (!path.isAbsolute(resolved)) {
+        throw new Error("Invalid file path: must be absolute");
+    }
+    const ext = path.extname(resolved).toLowerCase();
+    if (!types_1.AUDIO_EXTENSIONS.includes(ext)) {
+        throw new Error(`Invalid file type: ${ext}. Supported: ${types_1.AUDIO_EXTENSIONS.join(", ")}`);
+    }
+    try {
+        await fs.promises.access(resolved);
+    }
+    catch {
         throw new Error(`File not found: ${resolved}`);
     }
     return resolved;
@@ -229,18 +265,23 @@ async function testApiKey(apiKey) {
     }
 }
 async function readMetadata(audioPath) {
-    const resolved = validateFilePath(audioPath);
-    return node_id3_1.default.read(resolved);
+    const resolved = await validateFilePathAsync(audioPath);
+    return node_id3_1.default.Promise.read(resolved);
 }
 async function readAnalysisFromFile(audioPath) {
     const resolved = path.resolve(audioPath);
     const parsed = path.parse(resolved);
     const analysisFilename = path.join(parsed.dir, `${parsed.name}-analysis.json`);
-    if (!fs.existsSync(analysisFilename)) {
-        return null;
+    try {
+        const analysisContent = await fs.promises.readFile(analysisFilename, "utf-8");
+        return JSON.parse(analysisContent);
     }
-    const analysisContent = fs.readFileSync(analysisFilename, "utf-8");
-    return JSON.parse(analysisContent);
+    catch (err) {
+        if (err?.code === "ENOENT") {
+            return null;
+        }
+        throw err;
+    }
 }
 async function writeAnalysisToFile(audioPath, analysis) {
     const resolved = validateFilePath(audioPath);
@@ -269,18 +310,18 @@ async function writeMetadata(audioPath, metadata, strategy = "keep-existing") {
         throw new Error("Failed to write metadata to file");
     }
 }
-function findAudioFiles(dirPath) {
+async function findAudioFiles(dirPath) {
     const audioFiles = [];
     const resolvedPath = path.resolve(dirPath);
-    function walkDir(currentPath) {
+    async function walkDir(currentPath) {
         try {
-            const entries = fs.readdirSync(currentPath, { withFileTypes: true });
+            const entries = await fs.promises.readdir(currentPath, { withFileTypes: true });
             for (const entry of entries) {
                 if (entry.name.startsWith("."))
                     continue;
                 const fullPath = path.join(currentPath, entry.name);
                 if (entry.isDirectory()) {
-                    walkDir(fullPath);
+                    await walkDir(fullPath);
                 }
                 else if (entry.isFile()) {
                     const ext = path.extname(entry.name).toLowerCase();
@@ -295,21 +336,28 @@ function findAudioFiles(dirPath) {
             console.warn(`Could not read directory ${currentPath}: ${msg}`);
         }
     }
-    walkDir(resolvedPath);
+    await walkDir(resolvedPath);
     return audioFiles;
 }
-function expandPaths(paths) {
+async function expandPaths(paths) {
     const allFiles = [];
     for (const p of paths) {
         if (!p)
             continue;
         try {
             const resolved = path.resolve(p);
-            if (!fs.existsSync(resolved))
-                continue;
-            const stats = fs.statSync(resolved);
+            let stats;
+            try {
+                stats = await fs.promises.stat(resolved);
+            }
+            catch (statErr) {
+                if (statErr?.code === "ENOENT") {
+                    continue;
+                }
+                throw statErr;
+            }
             if (stats.isDirectory()) {
-                allFiles.push(...findAudioFiles(resolved));
+                allFiles.push(...(await findAudioFiles(resolved)));
             }
             else if (stats.isFile()) {
                 const ext = path.extname(resolved).toLowerCase();

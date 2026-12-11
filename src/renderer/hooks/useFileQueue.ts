@@ -1,7 +1,7 @@
 import { useState, useCallback } from "react";
 import type { QueuedFile } from "@/types/tagger";
 import { SUPPORTED_FORMATS } from "@/types/tagger";
-import { hasBeenAnalyzed } from "@/services/taggerService";
+import { hasBeenAnalyzedBatch } from "@/services/taggerService";
 
 function generateId(): string {
   return Math.random().toString(36).slice(2, 10);
@@ -22,14 +22,9 @@ export function useFileQueue() {
     let finalPaths = audioPaths;
     let skippedPaths: string[] = [];
 
-    if (skipAnalyzed && window.api) {
-      // Check which files have already been analyzed
-      const statuses = await Promise.all(
-        audioPaths.map(async (p) => {
-          const analyzed = await hasBeenAnalyzed(p);
-          return { path: p, isAnalyzed: analyzed };
-        })
-      );
+    if (skipAnalyzed && window.api && audioPaths.length > 0) {
+      // Check which files have already been analyzed in a single batched IPC call
+      const statuses = await hasBeenAnalyzedBatch(audioPaths);
       finalPaths = statuses.filter(s => !s.isAnalyzed).map(s => s.path);
       skippedPaths = statuses.filter(s => s.isAnalyzed).map(s => s.path);
     }

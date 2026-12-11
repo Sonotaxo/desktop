@@ -1,4 +1,4 @@
-import type { AnalysisResult } from '../../shared/types';
+import type { AnalysisResult, AnalyzedStatus } from '../../shared/types';
 
 export async function analyzeTrack(
   filePath: string,
@@ -54,6 +54,15 @@ export async function hasBeenAnalyzed(filePath: string): Promise<boolean> {
     throw new Error("Electron API not available");
   }
   return window.api.hasBeenAnalyzed(filePath);
+}
+
+export async function hasBeenAnalyzedBatch(
+  filePaths: string[]
+): Promise<AnalyzedStatus[]> {
+  if (!window.api) {
+    throw new Error("Electron API not available");
+  }
+  return window.api.hasBeenAnalyzedBatch(filePaths);
 }
 
 export async function writeAnalysisToFile(

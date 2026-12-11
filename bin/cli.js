@@ -139,7 +139,7 @@ async function run() {
     if (isDirectory) {
         // Directory processing
         console.log(`Scanning directory: ${audioPath}`);
-        const audioFiles = (0, musicTaggerService_1.findAudioFiles)(audioPath);
+        const audioFiles = await (0, musicTaggerService_1.findAudioFiles)(audioPath);
         if (audioFiles.length === 0) {
             console.log("No audio files found in the specified directory.");
             process.exit(0);

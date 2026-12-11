@@ -10,6 +10,7 @@ import {
   findAudioFiles,
   transformAnalysisToMetadata,
   hasBeenAnalyzed,
+  checkHasBeenAnalyzedBatch,
   expandPaths,
   testApiKey,
 } from './services/musicTaggerService';
@@ -39,6 +40,10 @@ ipcMain.handle('read-tags', async (_, filePath: string) => {
 
 ipcMain.handle('has-been-analyzed', async (_, filePath: string) => {
   return hasBeenAnalyzed(filePath);
+});
+
+ipcMain.handle('has-been-analyzed-batch', async (_, filePaths: string[]) => {
+  return checkHasBeenAnalyzedBatch(filePaths);
 });
 
 ipcMain.handle(
@@ -90,11 +95,11 @@ ipcMain.handle('select-directory', async () => {
   if (result.canceled || result.filePaths.length === 0) {
     return [];
   }
-  return findAudioFiles(result.filePaths[0]);
+  return await findAudioFiles(result.filePaths[0]);
 });
 
 ipcMain.handle('expand-paths', async (_, paths: string[]) => {
-  return expandPaths(paths);
+  return await expandPaths(paths);
 });
 
 ipcMain.handle('get-settings', () => {
