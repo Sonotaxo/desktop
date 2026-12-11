@@ -14,6 +14,20 @@ import {
   testApiKey,
 } from './services/musicTaggerService';
 import { getSettings, setSettings } from './services/settingsService';
+import { handleOpenExternal } from './services/openExternalValidation';
+
+const devServerUrl =
+  typeof MAIN_WINDOW_VITE_DEV_SERVER_URL !== 'undefined'
+    ? MAIN_WINDOW_VITE_DEV_SERVER_URL
+    : undefined;
+const rendererName =
+  typeof MAIN_WINDOW_VITE_NAME !== 'undefined'
+    ? MAIN_WINDOW_VITE_NAME
+    : 'main_window';
+const rendererIndexPath = path.join(
+  __dirname,
+  `../renderer/${rendererName}/index.html`,
+);
 
 // Handle creating/removing shortcuts on Windows when installing/uninstalling.
 if (started) {
@@ -29,8 +43,13 @@ ipcMain.handle('test-api-key', async (_, apiKey: string) => {
   return testApiKey(apiKey);
 });
 
-ipcMain.handle('open-external', async (_, url: string) => {
-  return shell.openExternal(url);
+ipcMain.handle('open-external', async (event, url: unknown) => {
+  return handleOpenExternal(
+    event,
+    url,
+    { devServerUrl, rendererIndexPath },
+    (validatedUrl) => shell.openExternal(validatedUrl),
+  );
 });
 
 ipcMain.handle('read-tags', async (_, filePath: string) => {
@@ -123,12 +142,10 @@ const createWindow = () => {
   });
 
   // and load the index.html of the app.
-  if (MAIN_WINDOW_VITE_DEV_SERVER_URL) {
-    mainWindow.loadURL(MAIN_WINDOW_VITE_DEV_SERVER_URL);
+  if (devServerUrl) {
+    mainWindow.loadURL(devServerUrl);
   } else {
-    mainWindow.loadFile(
-      path.join(__dirname, `../renderer/${MAIN_WINDOW_VITE_NAME}/index.html`),
-    );
+    mainWindow.loadFile(rendererIndexPath);
   }
 
   // Open DevTools only in development
