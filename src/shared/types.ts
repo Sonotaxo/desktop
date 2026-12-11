@@ -390,6 +390,11 @@ export interface SettingsState {
   useLocalBackend: boolean;
 }
 
+export interface AnalyzedStatus {
+  path: string;
+  isAnalyzed: boolean;
+}
+
 export const AUDIO_EXTENSIONS = [
   ".mp3",
   ".flac",
