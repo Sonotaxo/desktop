@@ -11,6 +11,7 @@
     "make": "npm run build:cli && electron-forge make",
     "publish": "electron-forge publish",
     "lint": "eslint --ext .ts,.tsx src forge.config.ts vite.*.ts tailwind.config.ts",
+    "test": "vitest run",
     "cli": "ts-node --skip-project bin/cli.ts",
     "build:cli": "tsc bin/cli.ts --outDir . --rootDir . --module commonjs --target ES2020 --esModuleInterop --skipLibCheck --ignoreConfig"
   },
@@ -42,7 +43,8 @@
     "postcss": "^8.5.6",
     "tailwindcss": "^3.4.17",
     "typescript": "^6.0.3",
-    "vite": "^8.0.16"
+    "vite": "^8.0.16",
+    "vitest": "^5.1.2"
   },
   "dependencies": {
     "@radix-ui/react-accordion": "^1.2.12",
