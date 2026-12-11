@@ -11,6 +11,7 @@
     "make": "npm run build:cli && electron-forge make",
     "publish": "electron-forge publish",
     "lint": "eslint --ext .ts,.tsx src forge.config.ts vite.*.ts tailwind.config.ts",
+    "test": "tsc src/services/openExternalValidation.test.ts --outDir .test-dist --module commonjs --target ES2020 --esModuleInterop --skipLibCheck --ignoreConfig --types node && node --test .test-dist/openExternalValidation.test.js && node -e \"require('node:fs').rmSync('.test-dist', { recursive: true, force: true })\"",
     "cli": "ts-node --skip-project bin/cli.ts",
     "build:cli": "tsc bin/cli.ts --outDir . --rootDir . --module commonjs --target ES2020 --esModuleInterop --skipLibCheck --ignoreConfig"
   },
