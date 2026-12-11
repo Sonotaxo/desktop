@@ -8,6 +8,7 @@ import {
   transformAnalysisToMetadata as transformToMetadata,
   mergeMetadata as mergeMetadataFields,
   prepareMetadataForWriting,
+  normalizeTXXXArray,
   MergeStrategy,
   CommentStrategy,
 } from "./id3MetadataHelpers";
@@ -282,19 +283,38 @@ export function mergeMetadata(
   return mergeMetadataFields(existing, newMetadata, strategy);
 }
 
+export interface WriteMetadataOptions {
+  preMerged?: boolean;
+}
+
 export async function writeMetadata(
   audioPath: string,
   metadata: any,
-  strategy: MergeStrategy = "keep-existing"
+  strategy: MergeStrategy = "keep-existing",
+  options?: WriteMetadataOptions
 ): Promise<void> {
   const resolved = validateFilePath(audioPath);
 
-  const existingTags = NodeID3.read(resolved);
-  const tagsToWrite = prepareMetadataForWriting(
-    existingTags,
-    metadata,
-    strategy
-  );
+  let tagsToWrite: Record<string, unknown>;
+
+  if (options?.preMerged) {
+    if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) {
+      throw new Error("Pre-merged metadata must be a non-null object");
+    }
+
+    tagsToWrite = { ...metadata };
+
+    if (tagsToWrite.userDefinedText && !Array.isArray(tagsToWrite.userDefinedText)) {
+      tagsToWrite.userDefinedText = normalizeTXXXArray(tagsToWrite.userDefinedText);
+    }
+  } else {
+    const existingTags = NodeID3.read(resolved);
+    tagsToWrite = prepareMetadataForWriting(
+      existingTags,
+      metadata,
+      strategy
+    );
+  }
 
   if (
     tagsToWrite.userDefinedText &&

@@ -255,10 +255,22 @@ function transformAnalysisToMetadata(analysis, commentStrategy = "tags+summary")
 function mergeMetadata(existing, newMetadata, strategy = "keep-existing") {
     return (0, id3MetadataHelpers_1.mergeMetadata)(existing, newMetadata, strategy);
 }
-async function writeMetadata(audioPath, metadata, strategy = "keep-existing") {
+async function writeMetadata(audioPath, metadata, strategy = "keep-existing", options) {
     const resolved = validateFilePath(audioPath);
-    const existingTags = node_id3_1.default.read(resolved);
-    const tagsToWrite = (0, id3MetadataHelpers_1.prepareMetadataForWriting)(existingTags, metadata, strategy);
+    let tagsToWrite;
+    if (options?.preMerged) {
+        if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) {
+            throw new Error("Pre-merged metadata must be a non-null object");
+        }
+        tagsToWrite = { ...metadata };
+        if (tagsToWrite.userDefinedText && !Array.isArray(tagsToWrite.userDefinedText)) {
+            tagsToWrite.userDefinedText = (0, id3MetadataHelpers_1.normalizeTXXXArray)(tagsToWrite.userDefinedText);
+        }
+    }
+    else {
+        const existingTags = node_id3_1.default.read(resolved);
+        tagsToWrite = (0, id3MetadataHelpers_1.prepareMetadataForWriting)(existingTags, metadata, strategy);
+    }
     if (tagsToWrite.userDefinedText &&
         Array.isArray(tagsToWrite.userDefinedText) &&
         tagsToWrite.userDefinedText.length === 0) {

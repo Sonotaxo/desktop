@@ -6,6 +6,7 @@ exports.formatMultipleValues = formatMultipleValues;
 exports.createTXXXFields = createTXXXFields;
 exports.transformAnalysisToMetadata = transformAnalysisToMetadata;
 exports.isFieldEmpty = isFieldEmpty;
+exports.normalizeTXXXArray = normalizeTXXXArray;
 exports.mergeMetadata = mergeMetadata;
 exports.prepareMetadataForWriting = prepareMetadataForWriting;
 exports.normalizeMetadataForComparison = normalizeMetadataForComparison;
