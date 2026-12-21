@@ -1,4 +1,4 @@
-import type { AnalysisResult, SettingsState } from '../shared/types';
+import type { AnalysisResult, AnalyzedStatus, SettingsState } from '../shared/types';
 
 export interface ElectronAPI {
   analyzeFile: (filePath: string, prompt?: string) => Promise<AnalysisResult>;
@@ -23,6 +23,7 @@ export interface ElectronAPI {
   ) => Promise<void>;
   readAnalysisFromFile: (filePath: string) => Promise<AnalysisResult | null>;
   hasBeenAnalyzed: (filePath: string) => Promise<boolean>;
+  hasBeenAnalyzedBatch: (filePaths: string[]) => Promise<AnalyzedStatus[]>;
   writeAnalysisToFile: (filePath: string, analysis: unknown) => Promise<string>;
   selectFiles: () => Promise<string[]>;
   selectDirectory: () => Promise<string[]>;

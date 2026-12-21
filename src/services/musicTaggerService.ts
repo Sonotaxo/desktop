@@ -1,5 +1,4 @@
-import { AnalysisResult } from "../shared/types";
-import { AUDIO_EXTENSIONS } from "../shared/types";
+import { AnalysisResult, AnalyzedStatus, AUDIO_EXTENSIONS } from "../shared/types";
 import { app } from "electron";
 import * as fs from "fs";
 import * as path from "path";
@@ -8,6 +7,7 @@ import {
   transformAnalysisToMetadata as transformToMetadata,
   mergeMetadata as mergeMetadataFields,
   prepareMetadataForWriting,
+  normalizeTXXXArray,
   MergeStrategy,
   CommentStrategy,
 } from "./id3MetadataHelpers";
@@ -37,6 +37,31 @@ export async function hasBeenAnalyzed(audioPath: string): Promise<boolean> {
     // Ignore error reading metadata
   }
   return false;
+}
+
+export async function checkHasBeenAnalyzedBatch(
+  audioPaths: string[],
+  concurrency = 8
+): Promise<AnalyzedStatus[]> {
+  if (audioPaths.length === 0) {
+    return [];
+  }
+
+  const limit = Math.max(1, Math.min(Math.floor(concurrency) || 1, audioPaths.length));
+  const results: AnalyzedStatus[] = new Array(audioPaths.length);
+  let nextIndex = 0;
+
+  async function worker(): Promise<void> {
+    while (nextIndex < audioPaths.length) {
+      const currentIndex = nextIndex++;
+      const audioPath = audioPaths[currentIndex];
+      const isAnalyzed = await hasBeenAnalyzed(audioPath);
+      results[currentIndex] = { path: audioPath, isAnalyzed };
+    }
+  }
+
+  await Promise.all(Array.from({ length: limit }, () => worker()));
+  return results;
 }
 
 function checkIsLocalDev(): boolean {
@@ -70,6 +95,25 @@ function validateFilePath(filePath: string): string {
     );
   }
   if (!fs.existsSync(resolved)) {
+    throw new Error(`File not found: ${resolved}`);
+  }
+  return resolved;
+}
+
+async function validateFilePathAsync(filePath: string): Promise<string> {
+  const resolved = path.resolve(filePath);
+  if (!path.isAbsolute(resolved)) {
+    throw new Error("Invalid file path: must be absolute");
+  }
+  const ext = path.extname(resolved).toLowerCase();
+  if (!AUDIO_EXTENSIONS.includes(ext)) {
+    throw new Error(
+      `Invalid file type: ${ext}. Supported: ${AUDIO_EXTENSIONS.join(", ")}`
+    );
+  }
+  try {
+    await fs.promises.access(resolved);
+  } catch {
     throw new Error(`File not found: ${resolved}`);
   }
   return resolved;
@@ -230,8 +274,8 @@ export async function testApiKey(apiKey: string): Promise<QuotaInfo> {
 }
 
 export async function readMetadata(audioPath: string): Promise<any> {
-  const resolved = validateFilePath(audioPath);
-  return NodeID3.read(resolved);
+  const resolved = await validateFilePathAsync(audioPath);
+  return NodeID3.Promise.read(resolved);
 }
 
 export async function readAnalysisFromFile(
@@ -244,12 +288,15 @@ export async function readAnalysisFromFile(
     `${parsed.name}-analysis.json`
   );
 
-  if (!fs.existsSync(analysisFilename)) {
-    return null;
+  try {
+    const analysisContent = await fs.promises.readFile(analysisFilename, "utf-8");
+    return JSON.parse(analysisContent) as AnalysisResult;
+  } catch (err: unknown) {
+    if ((err as NodeJS.ErrnoException)?.code === "ENOENT") {
+      return null;
+    }
+    throw err;
   }
-
-  const analysisContent = fs.readFileSync(analysisFilename, "utf-8");
-  return JSON.parse(analysisContent) as AnalysisResult;
 }
 
 export async function writeAnalysisToFile(
@@ -282,19 +329,38 @@ export function mergeMetadata(
   return mergeMetadataFields(existing, newMetadata, strategy);
 }
 
+export interface WriteMetadataOptions {
+  preMerged?: boolean;
+}
+
 export async function writeMetadata(
   audioPath: string,
   metadata: any,
-  strategy: MergeStrategy = "keep-existing"
+  strategy: MergeStrategy = "keep-existing",
+  options?: WriteMetadataOptions
 ): Promise<void> {
   const resolved = validateFilePath(audioPath);
 
-  const existingTags = NodeID3.read(resolved);
-  const tagsToWrite = prepareMetadataForWriting(
-    existingTags,
-    metadata,
-    strategy
-  );
+  let tagsToWrite: Record<string, unknown>;
+
+  if (options?.preMerged) {
+    if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) {
+      throw new Error("Pre-merged metadata must be a non-null object");
+    }
+
+    tagsToWrite = { ...metadata };
+
+    if (tagsToWrite.userDefinedText && !Array.isArray(tagsToWrite.userDefinedText)) {
+      tagsToWrite.userDefinedText = normalizeTXXXArray(tagsToWrite.userDefinedText);
+    }
+  } else {
+    const existingTags = NodeID3.read(resolved);
+    tagsToWrite = prepareMetadataForWriting(
+      existingTags,
+      metadata,
+      strategy
+    );
+  }
 
   if (
     tagsToWrite.userDefinedText &&
@@ -311,13 +377,13 @@ export async function writeMetadata(
   }
 }
 
-export function findAudioFiles(dirPath: string): string[] {
+export async function findAudioFiles(dirPath: string): Promise<string[]> {
   const audioFiles: string[] = [];
   const resolvedPath = path.resolve(dirPath);
 
-  function walkDir(currentPath: string): void {
+  async function walkDir(currentPath: string): Promise<void> {
     try {
-      const entries = fs.readdirSync(currentPath, { withFileTypes: true });
+      const entries = await fs.promises.readdir(currentPath, { withFileTypes: true });
 
       for (const entry of entries) {
         if (entry.name.startsWith(".")) continue;
@@ -325,7 +391,7 @@ export function findAudioFiles(dirPath: string): string[] {
         const fullPath = path.join(currentPath, entry.name);
 
         if (entry.isDirectory()) {
-          walkDir(fullPath);
+          await walkDir(fullPath);
         } else if (entry.isFile()) {
           const ext = path.extname(entry.name).toLowerCase();
           if (AUDIO_EXTENSIONS.includes(ext)) {
@@ -339,21 +405,28 @@ export function findAudioFiles(dirPath: string): string[] {
     }
   }
 
-  walkDir(resolvedPath);
+  await walkDir(resolvedPath);
   return audioFiles;
 }
 
-export function expandPaths(paths: string[]): string[] {
+export async function expandPaths(paths: string[]): Promise<string[]> {
   const allFiles: string[] = [];
   for (const p of paths) {
     if (!p) continue;
     try {
       const resolved = path.resolve(p);
-      if (!fs.existsSync(resolved)) continue;
+      let stats: fs.Stats;
+      try {
+        stats = await fs.promises.stat(resolved);
+      } catch (statErr: unknown) {
+        if ((statErr as NodeJS.ErrnoException)?.code === "ENOENT") {
+          continue;
+        }
+        throw statErr;
+      }
 
-      const stats = fs.statSync(resolved);
       if (stats.isDirectory()) {
-        allFiles.push(...findAudioFiles(resolved));
+        allFiles.push(...(await findAudioFiles(resolved)));
       } else if (stats.isFile()) {
         const ext = path.extname(resolved).toLowerCase();
         if (AUDIO_EXTENSIONS.includes(ext)) {

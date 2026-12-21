@@ -113,7 +113,9 @@ async function processAudioFile(audioPath, updateMetadataFlag, prompt, mergeStra
         console.log("\nMerged metadata:");
         console.log(JSON.stringify((0, id3MetadataHelpers_1.formatMetadataForLog)(mergedMetadata), null, 2));
         // Write metadata to file
-        await (0, musicTaggerService_1.writeMetadata)(audioPath, mergedMetadata, mergeStrategy);
+        await (0, musicTaggerService_1.writeMetadata)(audioPath, mergedMetadata, mergeStrategy, {
+            preMerged: true,
+        });
         console.log("Metadata update completed successfully");
     }
     else {
@@ -139,7 +141,7 @@ async function run() {
     if (isDirectory) {
         // Directory processing
         console.log(`Scanning directory: ${audioPath}`);
-        const audioFiles = (0, musicTaggerService_1.findAudioFiles)(audioPath);
+        const audioFiles = await (0, musicTaggerService_1.findAudioFiles)(audioPath);
         if (audioFiles.length === 0) {
             console.log("No audio files found in the specified directory.");
             process.exit(0);
