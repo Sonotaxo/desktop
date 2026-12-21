@@ -23,6 +23,8 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.invoke('read-analysis-from-file', filePath),
   hasBeenAnalyzed: (filePath: string) =>
     ipcRenderer.invoke('has-been-analyzed', filePath),
+  hasBeenAnalyzedBatch: (filePaths: string[]) =>
+    ipcRenderer.invoke('has-been-analyzed-batch', filePaths),
   writeAnalysisToFile: (filePath: string, analysis: unknown) =>
     ipcRenderer.invoke('write-analysis-to-file', filePath, analysis),
   selectFiles: () => ipcRenderer.invoke('select-files'),

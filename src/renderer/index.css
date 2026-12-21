@@ -15,35 +15,35 @@
     --popover: 232 25% 12%;
     --popover-foreground: 225 15% 90%;
 
-    --primary: 262 83% 58%;
-    --primary-foreground: 0 0% 100%;
+    --primary: 262 90% 76%;
+    --primary-foreground: 230 25% 7%;
 
     --secondary: 230 20% 15%;
     --secondary-foreground: 225 15% 85%;
 
     --muted: 230 15% 18%;
-    --muted-foreground: 225 12% 55%;
+    --muted-foreground: 225 15% 68%;
 
     --accent: 262 60% 45%;
     --accent-foreground: 0 0% 100%;
 
-    --destructive: 0 72% 51%;
-    --destructive-foreground: 0 0% 100%;
+    --destructive: 0 84% 70%;
+    --destructive-foreground: 230 25% 7%;
 
-    --border: 230 15% 18%;
-    --input: 230 18% 14%;
-    --ring: 262 83% 58%;
+    --border: 230 15% 44%;
+    --input: 230 18% 46%;
+    --ring: 262 90% 76%;
 
     --radius: 0.5rem;
 
     --sidebar-background: 232 25% 8%;
     --sidebar-foreground: 225 15% 85%;
-    --sidebar-primary: 262 83% 58%;
-    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-primary: 262 90% 76%;
+    --sidebar-primary-foreground: 230 25% 7%;
     --sidebar-accent: 230 18% 14%;
     --sidebar-accent-foreground: 225 15% 85%;
-    --sidebar-border: 230 15% 18%;
-    --sidebar-ring: 262 83% 58%;
+    --sidebar-border: 230 15% 44%;
+    --sidebar-ring: 262 90% 76%;
 
     /* Custom tokens */
     --card-header: 234 22% 13%;

@@ -12,7 +12,9 @@
     "publish": "electron-forge publish",
     "lint": "eslint --ext .ts,.tsx src forge.config.ts vite.*.ts tailwind.config.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit --composite false && tsc -p tsconfig.renderer.json --noEmit --composite false",
-    "test": "tsc src/services/openExternalValidation.test.ts --outDir .test-dist --module commonjs --target ES2020 --esModuleInterop --skipLibCheck --ignoreConfig --types node && node --test .test-dist/openExternalValidation.test.js && node -e \"require('node:fs').rmSync('.test-dist', { recursive: true, force: true })\"",
+    "test": "vitest run && npm run test:open-external && npm run test:service",
+    "test:open-external": "tsc src/services/openExternalValidation.test.ts --outDir .test-dist --module commonjs --target ES2020 --esModuleInterop --skipLibCheck --ignoreConfig --types node && node --test .test-dist/openExternalValidation.test.js && node -e \"require('node:fs').rmSync('.test-dist', { recursive: true, force: true })\"",
+    "test:service": "node --test tests/*.test.js",
     "cli": "ts-node --skip-project bin/cli.ts",
     "build:cli": "tsc bin/cli.ts --outDir . --rootDir . --module commonjs --target ES2020 --esModuleInterop --skipLibCheck --ignoreConfig"
   },
@@ -42,9 +44,10 @@
     "eslint": "^8.57.1",
     "eslint-plugin-import": "^2.32.0",
     "postcss": "^8.5.29",
-    "tailwindcss": "^3.4.19",
+    "tailwindcss": "^3.4.17",
     "typescript": "^6.0.3",
-    "vite": "^8.0.16"
+    "vite": "^8.0.16",
+    "vitest": "^5.1.2"
   },
   "dependencies": {
     "@radix-ui/react-accordion": "^1.2.12",
