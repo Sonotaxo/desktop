@@ -746,7 +746,7 @@ function setTXXXValue(
 /**
  * Normalizes a TXXX array by filtering invalid entries
  */
-function normalizeTXXXArray(
+export function normalizeTXXXArray(
   txxx: any
 ): Array<{ description: string; value: string }> {
   if (!Array.isArray(txxx)) {
