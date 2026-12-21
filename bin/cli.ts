@@ -142,7 +142,7 @@ async function run(): Promise<void> {
   if (isDirectory) {
     // Directory processing
     console.log(`Scanning directory: ${audioPath}`);
-    const audioFiles = findAudioFiles(audioPath);
+    const audioFiles = await findAudioFiles(audioPath);
 
     if (audioFiles.length === 0) {
       console.log("No audio files found in the specified directory.");

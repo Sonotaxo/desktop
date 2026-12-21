@@ -11,6 +11,7 @@ import {
   findAudioFiles,
   transformAnalysisToMetadata,
   hasBeenAnalyzed,
+  checkHasBeenAnalyzedBatch,
   expandPaths,
   testApiKey,
 } from './services/musicTaggerService';
@@ -130,6 +131,10 @@ registerSecureIpcHandler('has-been-analyzed', async (_, filePath: string) => {
   return hasBeenAnalyzed(filePath);
 });
 
+registerSecureIpcHandler('has-been-analyzed-batch', async (_, filePaths: string[]) => {
+  return checkHasBeenAnalyzedBatch(filePaths);
+});
+
 registerSecureIpcHandler(
   'write-tags',
   async (_, filePath: string, metadata: unknown, mergeStrategy?: string) => {
@@ -179,11 +184,16 @@ registerSecureIpcHandler('select-directory', async () => {
   if (result.canceled || result.filePaths.length === 0) {
     return [];
   }
-  return findAudioFiles(result.filePaths[0]);
+  return await findAudioFiles(result.filePaths[0]);
 });
 
+<<<<<<< HEAD
 registerSecureIpcHandler('expand-paths', async (_, paths: string[]) => {
   return expandPaths(paths);
+=======
+ipcMain.handle('expand-paths', async (_, paths: string[]) => {
+  return await expandPaths(paths);
+>>>>>>> origin/stitch/async-fs-io-bounded-batch-ipc-jm1-1e5a7e98-0a92-4fe7-aeb9-84128bd68a0d
 });
 
 registerSecureIpcHandler('get-settings', () => {
