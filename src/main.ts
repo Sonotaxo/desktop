@@ -187,13 +187,8 @@ registerSecureIpcHandler('select-directory', async () => {
   return await findAudioFiles(result.filePaths[0]);
 });
 
-<<<<<<< HEAD
 registerSecureIpcHandler('expand-paths', async (_, paths: string[]) => {
-  return expandPaths(paths);
-=======
-ipcMain.handle('expand-paths', async (_, paths: string[]) => {
   return await expandPaths(paths);
->>>>>>> origin/stitch/async-fs-io-bounded-batch-ipc-jm1-1e5a7e98-0a92-4fe7-aeb9-84128bd68a0d
 });
 
 registerSecureIpcHandler('get-settings', () => {
