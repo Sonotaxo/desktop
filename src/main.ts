@@ -11,10 +11,25 @@ import {
   findAudioFiles,
   transformAnalysisToMetadata,
   hasBeenAnalyzed,
+  checkHasBeenAnalyzedBatch,
   expandPaths,
   testApiKey,
 } from './services/musicTaggerService';
 import { getSettings, setSettings } from './services/settingsService';
+import { handleOpenExternal } from './services/openExternalValidation';
+
+const devServerUrl =
+  typeof MAIN_WINDOW_VITE_DEV_SERVER_URL !== 'undefined'
+    ? MAIN_WINDOW_VITE_DEV_SERVER_URL
+    : undefined;
+const rendererName =
+  typeof MAIN_WINDOW_VITE_NAME !== 'undefined'
+    ? MAIN_WINDOW_VITE_NAME
+    : 'main_window';
+const rendererIndexPath = path.join(
+  __dirname,
+  `../renderer/${rendererName}/index.html`,
+);
 
 // Handle creating/removing shortcuts on Windows when installing/uninstalling.
 if (started) {
@@ -99,8 +114,13 @@ registerSecureIpcHandler('test-api-key', async (_, apiKey: string) => {
   return testApiKey(apiKey);
 });
 
-registerSecureIpcHandler('open-external', async (_, url: string) => {
-  return shell.openExternal(url);
+registerSecureIpcHandler('open-external', async (event, url: unknown) => {
+  return handleOpenExternal(
+    event,
+    url,
+    { devServerUrl, rendererIndexPath },
+    (validatedUrl) => shell.openExternal(validatedUrl),
+  );
 });
 
 registerSecureIpcHandler('read-tags', async (_, filePath: string) => {
@@ -109,6 +129,10 @@ registerSecureIpcHandler('read-tags', async (_, filePath: string) => {
 
 registerSecureIpcHandler('has-been-analyzed', async (_, filePath: string) => {
   return hasBeenAnalyzed(filePath);
+});
+
+registerSecureIpcHandler('has-been-analyzed-batch', async (_, filePaths: string[]) => {
+  return checkHasBeenAnalyzedBatch(filePaths);
 });
 
 registerSecureIpcHandler(
@@ -160,11 +184,11 @@ registerSecureIpcHandler('select-directory', async () => {
   if (result.canceled || result.filePaths.length === 0) {
     return [];
   }
-  return findAudioFiles(result.filePaths[0]);
+  return await findAudioFiles(result.filePaths[0]);
 });
 
 registerSecureIpcHandler('expand-paths', async (_, paths: string[]) => {
-  return expandPaths(paths);
+  return await expandPaths(paths);
 });
 
 registerSecureIpcHandler('get-settings', () => {
