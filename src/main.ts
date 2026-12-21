@@ -227,18 +227,11 @@ const createWindow = () => {
   });
 
   // and load the index.html of the app.
-<<<<<<< HEAD
   const devServerUrl = getDevServerUrl();
   if (devServerUrl) {
     mainWindow.loadURL(devServerUrl);
   } else {
     mainWindow.loadFile(getTrustedRendererIndexPath());
-=======
-  if (devServerUrl) {
-    mainWindow.loadURL(devServerUrl);
-  } else {
-    mainWindow.loadFile(rendererIndexPath);
->>>>>>> origin/stitch/validate-open-external-urls-jm1-b47920e6-6e18-47d1-9fc3-3cf8fc5fb445
   }
 
   // Open DevTools only in development
