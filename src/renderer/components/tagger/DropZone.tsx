@@ -8,7 +8,7 @@ import { toUserMessage } from "@/lib/errorMessages";
 import { cn } from "@/lib/utils";
 
 interface DropZoneProps {
-  onFilesAdded: (paths: string[]) => { added: number, skipped: number } | Promise<{ added: number, skipped: number }>;
+  onFilesAdded: (paths: string[]) => void | Promise<void> | { added: number; skipped: number } | Promise<{ added: number; skipped: number }>;
   onSettingsClick?: () => void;
 }
 
