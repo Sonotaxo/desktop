@@ -13,6 +13,7 @@ interface FileQueueListProps {
 const STATUS_STYLES: Record<FileStatus, string> = {
   pending: "bg-secondary text-secondary-foreground",
   analyzing: "bg-primary/20 text-primary",
+  "writing-tags": "bg-primary/20 text-primary",
   completed: "bg-success/20 text-success",
   error: "bg-destructive/20 text-destructive",
 };
@@ -20,6 +21,7 @@ const STATUS_STYLES: Record<FileStatus, string> = {
 const STATUS_LABELS: Record<FileStatus, string> = {
   pending: "Pending",
   analyzing: "Analyzing",
+  "writing-tags": "Writing tags",
   completed: "Completed",
   error: "Error",
 };
@@ -52,13 +54,15 @@ export function FileQueueList({ files, onRemove, disabled }: FileQueueListProps)
                   {STATUS_LABELS[file.status]}
                 </Badge>
                 <Button
+                  type="button"
                   variant="ghost"
                   size="icon"
                   className="h-5 w-5 text-muted-foreground hover:text-destructive"
                   onClick={() => onRemove(file.id)}
                   disabled={disabled || file.status === "analyzing"}
+                  aria-label={`Remove ${file.name} from queue`}
                 >
-                  <X className="h-3 w-3" />
+                  <X className="h-3 w-3" aria-hidden="true" />
                 </Button>
               </div>
             </div>
