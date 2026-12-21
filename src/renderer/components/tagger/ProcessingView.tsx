@@ -1,14 +1,13 @@
 import { Sparkles } from "lucide-react";
 import type { QueuedFile } from "@/types/tagger";
-import type { QueuedFile } from "@/types/tagger";
 
 interface ProcessingViewProps {
   currentFileName: string;
-  percentage: number;
+  percentage?: number;
   estimatedTime: string;
   lastInsight: string | null;
   files: QueuedFile[];
-  onStop: () => void;
+  onStop?: () => void;
 }
 
 export function ProcessingView({
