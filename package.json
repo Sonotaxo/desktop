@@ -3,7 +3,7 @@
   "productName": "AI Music Tagger",
   "version": "1.0.0",
   "description": "AI-powered music metadata enrichment tool.",
-  "main": ".vite/build/main.js",
+  "main": ".vite/build/main.cjs",
   "private": true,
   "scripts": {
     "start": "electron-forge start",
@@ -44,7 +44,7 @@
     "eslint": "^8.57.1",
     "eslint-plugin-import": "^2.32.0",
     "postcss": "^8.5.29",
-    "tailwindcss": "^4.3.3",
+    "tailwindcss": "^3.4.17",
     "typescript": "^6.0.3",
     "vite": "^8.0.16",
     "vitest": "^5.1.2"
