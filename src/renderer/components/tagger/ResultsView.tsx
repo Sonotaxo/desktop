@@ -8,6 +8,7 @@ import type { QueuedFile, SettingsState } from "@/types/tagger";
 import type { AnalysisResult } from "../../../shared/types";
 import { writeTagsFromAnalysis } from "@/services/taggerService";
 import { toUserMessage } from "@/lib/errorMessages";
+import { DEFAULT_TAG_WRITE_CONCURRENCY, runWithConcurrency } from "../../../shared/batchRunner";
 
 function tagStrategyToMergeStrategy(s: SettingsState["tagStrategy"]): string {
   const map: Record<SettingsState["tagStrategy"], string> = {
@@ -50,23 +51,26 @@ export function ResultsView({ files, onClear, settings, onRetryErrors }: Results
   const handleWriteAll = async () => {
     const validFiles = files.filter(f => f.status === "completed" && f.result && f.filePath);
     if (validFiles.length === 0) return;
-    
+
     setWritingId("all");
     let successCount = 0;
-    for (const file of validFiles) {
-      try {
-        if (file.filePath && file.result) {
-          await writeTagsFromAnalysis(file.filePath, file.result, mergeStrategy);
-          successCount++;
+    try {
+      await runWithConcurrency(validFiles, DEFAULT_TAG_WRITE_CONCURRENCY, async (file) => {
+        try {
+          if (file.filePath && file.result) {
+            await writeTagsFromAnalysis(file.filePath, file.result, mergeStrategy);
+            successCount++;
+          }
+        } catch (err) {
+          toast.error(`Failed to write tags to ${file.name}: ${toUserMessage(err)}`);
         }
-      } catch (err) {
-        toast.error(`Failed to write tags to ${file.name}: ${toUserMessage(err)}`);
+      });
+      if (successCount > 0) {
+        toast.success(`Successfully written tags to ${successCount} files`);
       }
+    } finally {
+      setWritingId(null);
     }
-    if (successCount > 0) {
-      toast.success(`Successfully written tags to ${successCount} files`);
-    }
-    setWritingId(null);
   };
 
   const completed = files.filter((f) => f.status === "completed");

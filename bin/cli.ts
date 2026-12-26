@@ -18,6 +18,7 @@ import {
   mergeMetadata,
 } from "../src/services/musicTaggerService";
 import type { MergeStrategy, CommentStrategy } from "../src/shared/types";
+import { DEFAULT_BATCH_CONCURRENCY, runWithConcurrency } from "../src/shared/batchRunner";
 import { formatMetadataForLog } from "../src/services/id3MetadataHelpers";
 import * as fs from "fs";
 import * as path from "path";
@@ -63,6 +64,18 @@ const argv = yargs(hideBin(process.argv))
     type: "string",
     choices: ["summary", "hashtags", "tags", "tags+summary"],
     default: "tags+summary",
+  })
+  .option("concurrency", {
+    description: "Number of audio files to process concurrently in directory mode",
+    type: "number",
+    default: DEFAULT_BATCH_CONCURRENCY,
+  })
+  .check((parsed) => {
+    const value = parsed.concurrency;
+    if (!Number.isInteger(value) || value < 1) {
+      throw new Error("--concurrency must be a positive integer");
+    }
+    return true;
   })
   .help()
   .parseSync();
@@ -136,6 +149,7 @@ async function run(): Promise<void> {
   const commentStrategy = (argv.commentStrategy ?? "tags+summary") as CommentStrategy;
   const updateMetadataFlag = Boolean(argv["update-metadata"]);
   const prompt = argv.prompt as string | undefined;
+  const concurrency = argv.concurrency as number;
 
   // Check if path is a directory or file
   const stats = fs.statSync(audioPath);
@@ -157,8 +171,7 @@ async function run(): Promise<void> {
     let successCount = 0;
     let failCount = 0;
 
-    for (let i = 0; i < audioFiles.length; i++) {
-      const audioFile = audioFiles[i];
+    await runWithConcurrency(audioFiles, concurrency, async (audioFile, i) => {
       const fileName = path.basename(audioFile);
       console.log(`\n[${i + 1}/${audioFiles.length}] Processing: ${fileName}`);
 
@@ -172,7 +185,7 @@ async function run(): Promise<void> {
         results.push({ success: false, file: audioFile, error: errorMessage });
         failCount++;
       }
-    }
+    });
 
     // Summary
     console.log("\n" + "=".repeat(60));

@@ -5,6 +5,7 @@ import type { CommentStrategy } from "@/types/tagger";
 import type { SettingsState } from "@/types/tagger";
 import { analyzeTrack, writeAnalysisToFile, writeTagsFromAnalysis } from "@/services/taggerService";
 import { toUserMessage } from "@/lib/errorMessages";
+import { DEFAULT_BATCH_CONCURRENCY, runWithConcurrency } from "../../shared/batchRunner";
 
 interface UseProcessingProps {
   files: QueuedFile[];
@@ -39,10 +40,11 @@ export function useProcessing({ files, updateFile, autoSaveJson, tagStrategy, co
 
   const estimateTimeRemaining = useCallback(
     (idx: number) => {
-      const remaining = totalToProcess - idx;
-      // ~45s analysis per file
+      const remaining = Math.max(0, totalToProcess - idx);
+      // ~45s analysis per file across concurrent workers
       const avgSeconds = 45;
-      const totalSeconds = remaining * avgSeconds;
+      const waves = Math.ceil(remaining / DEFAULT_BATCH_CONCURRENCY);
+      const totalSeconds = waves * avgSeconds;
       if (totalSeconds < 60) return `~${totalSeconds}s`;
       return `~${Math.ceil(totalSeconds / 60)}m`;
     },
@@ -60,63 +62,91 @@ export function useProcessing({ files, updateFile, autoSaveJson, tagStrategy, co
 
     const filesToProcess = files.filter((f) => f.status === "pending");
     const mergeStrategy = tagStrategyToMergeStrategy(tagStrategy ?? "overwrite");
+    let completedCount = 0;
 
-    for (let i = 0; i < filesToProcess.length; i++) {
-      if (stoppedRef.current) break;
+    await runWithConcurrency(
+      filesToProcess,
+      DEFAULT_BATCH_CONCURRENCY,
+      async (file) => {
+        if (stoppedRef.current) return;
 
-      const file = filesToProcess[i];
-      setCurrentIndex(i);
-      updateFile(file.id, { status: "analyzing" });
+        updateFile(file.id, { status: "analyzing" });
 
-      try {
-        // ── Step 1: Analyse ──────────────────────────────────────────────────
-        const result = await analyzeTrack(file.filePath);
+        try {
+          // ── Step 1: Analyse ──────────────────────────────────────────────────
+          const result = await analyzeTrack(file.filePath);
 
-        if (stoppedRef.current) {
-          updateFile(file.id, { status: "pending" });
-          break;
-        }
-
-        // ── Step 2: Save JSON side-car (optional) ───────────────────────────
-        if (autoSaveJson && window.api) {
-          try {
-            await writeAnalysisToFile(file.filePath, result);
-          } catch (saveErr) {
-            toast.error(`Failed to save analysis JSON for ${file.name}: ${toUserMessage(saveErr)}`);
+          if (stoppedRef.current) {
+            updateFile(file.id, { status: "pending" });
+            return;
           }
-        }
 
-        // ── Step 3: Auto-write ID3 tags ──────────────────────────────────────
-        if (tagStrategy !== "keep" && window.api) {
-          updateFile(file.id, { status: "writing-tags", result });
-          try {
-            await writeTagsFromAnalysis(
-              file.filePath,
-              result,
-              mergeStrategy,
-              commentStrategy ?? "tags+summary"
-            );
-          } catch (tagErr) {
-            // Tag writing failure is non-fatal – still mark as completed
-            toast.error(`Tags not written for ${file.name}: ${toUserMessage(tagErr)}`);
+          // ── Step 2 & 3: Overlap JSON side-car save and ID3 tag write ─────────
+          const shouldSaveJson = Boolean(autoSaveJson && window.api);
+          const shouldWriteTags = Boolean(tagStrategy !== "keep" && window.api);
+
+          if (shouldWriteTags) {
+            updateFile(file.id, { status: "writing-tags", result });
           }
-        }
 
-        updateFile(file.id, { status: "completed", result });
-        setLastInsight(result.summary ?? null);
-      } catch (err) {
-        if (stoppedRef.current) {
-          updateFile(file.id, { status: "pending" });
-          break;
+          const postTasks: Array<{ kind: "json" | "tags"; promise: Promise<unknown> }> = [];
+          if (shouldSaveJson) {
+            postTasks.push({
+              kind: "json",
+              promise: writeAnalysisToFile(file.filePath, result),
+            });
+          }
+          if (shouldWriteTags) {
+            postTasks.push({
+              kind: "tags",
+              promise: writeTagsFromAnalysis(
+                file.filePath,
+                result,
+                mergeStrategy,
+                commentStrategy ?? "tags+summary"
+              ),
+            });
+          }
+
+          if (postTasks.length > 0) {
+            const outcomes = await Promise.allSettled(postTasks.map((t) => t.promise));
+            outcomes.forEach((outcome, outcomeIdx) => {
+              if (outcome.status === "rejected") {
+                if (postTasks[outcomeIdx].kind === "json") {
+                  toast.error(
+                    `Failed to save analysis JSON for ${file.name}: ${toUserMessage(outcome.reason)}`
+                  );
+                } else {
+                  // Tag writing failure is non-fatal – still mark as completed
+                  toast.error(
+                    `Tags not written for ${file.name}: ${toUserMessage(outcome.reason)}`
+                  );
+                }
+              }
+            });
+          }
+
+          updateFile(file.id, { status: "completed", result });
+          setLastInsight(result.summary ?? null);
+          completedCount++;
+          setCurrentIndex(Math.min(completedCount, filesToProcess.length - 1));
+        } catch (err) {
+          if (stoppedRef.current) {
+            updateFile(file.id, { status: "pending" });
+            return;
+          }
+          const errorMsg = err instanceof Error ? err.message : "Unknown error";
+          updateFile(file.id, {
+            status: "error",
+            error: errorMsg,
+          });
+          toast.error(`${file.name}: ${toUserMessage(err)}`);
+          completedCount++;
+          setCurrentIndex(Math.min(completedCount, filesToProcess.length - 1));
         }
-        const errorMsg = err instanceof Error ? err.message : "Unknown error";
-        updateFile(file.id, {
-          status: "error",
-          error: errorMsg,
-        });
-        toast.error(`${file.name}: ${toUserMessage(err)}`);
-      }
-    }
+      },
+      { shouldStop: () => stoppedRef.current }
+    );
 
     if (stoppedRef.current) {
       setView("start");

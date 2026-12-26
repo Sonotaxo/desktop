@@ -17,6 +17,7 @@ import {
   mergeMetadata,
 } from "../../src/services/musicTaggerService.js";
 import type { MergeStrategy, CommentStrategy } from "../../src/shared/types.js";
+import { DEFAULT_BATCH_CONCURRENCY, runWithConcurrency } from "../../src/shared/batchRunner.js";
 import { formatMetadataForLog } from "../../src/services/id3MetadataHelpers.js";
 import * as fs from "fs";
 import * as path from "path";
@@ -63,6 +64,18 @@ const argv = yargs(process.argv.slice(2))
     type: "string",
     choices: ["summary", "hashtags", "tags", "tags+summary"],
     default: "tags+summary",
+  })
+  .option("concurrency", {
+    description: "Number of audio files to process concurrently in directory mode",
+    type: "number",
+    default: DEFAULT_BATCH_CONCURRENCY,
+  })
+  .check((parsed) => {
+    const value = parsed.concurrency;
+    if (!Number.isInteger(value) || value < 1) {
+      throw new Error("--concurrency must be a positive integer");
+    }
+    return true;
   })
   .help()
   .parse();
@@ -142,7 +155,7 @@ async function run(): Promise<void> {
   if (isDirectory) {
     // Directory processing
     console.log(`Scanning directory: ${args.audio}`);
-    const audioFiles = findAudioFiles(args.audio);
+    const audioFiles = await findAudioFiles(args.audio);
 
     if (audioFiles.length === 0) {
       console.log("No audio files found in the specified directory.");
@@ -154,9 +167,9 @@ async function run(): Promise<void> {
     const results: ProcessResult[] = [];
     let successCount = 0;
     let failCount = 0;
+    const concurrency = args.concurrency as number;
 
-    for (let i = 0; i < audioFiles.length; i++) {
-      const audioFile = audioFiles[i];
+    await runWithConcurrency(audioFiles, concurrency, async (audioFile, i) => {
       const fileName = path.basename(audioFile);
       console.log(`\n[${i + 1}/${audioFiles.length}] Processing: ${fileName}`);
 
@@ -170,7 +183,7 @@ async function run(): Promise<void> {
         results.push({ success: false, file: audioFile, error: errorMessage });
         failCount++;
       }
-    }
+    });
 
     // Summary
     console.log("\n" + "=".repeat(60));

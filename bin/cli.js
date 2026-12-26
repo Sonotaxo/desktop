@@ -45,6 +45,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 const musicTaggerService_1 = require("../src/services/musicTaggerService");
+const batchRunner_1 = require("../src/shared/batchRunner");
 const id3MetadataHelpers_1 = require("../src/services/id3MetadataHelpers");
 const fs = __importStar(require("fs"));
 const path = __importStar(require("path"));
@@ -81,6 +82,18 @@ const argv = (0, yargs_1.default)((0, helpers_1.hideBin)(process.argv))
     type: "string",
     choices: ["summary", "hashtags", "tags", "tags+summary"],
     default: "tags+summary",
+})
+    .option("concurrency", {
+    description: "Number of audio files to process concurrently in directory mode",
+    type: "number",
+    default: batchRunner_1.DEFAULT_BATCH_CONCURRENCY,
+})
+    .check((parsed) => {
+    const value = parsed.concurrency;
+    if (!Number.isInteger(value) || value < 1) {
+        throw new Error("--concurrency must be a positive integer");
+    }
+    return true;
 })
     .help()
     .parseSync();
@@ -135,6 +148,7 @@ async function run() {
     const commentStrategy = (argv.commentStrategy ?? "tags+summary");
     const updateMetadataFlag = Boolean(argv["update-metadata"]);
     const prompt = argv.prompt;
+    const concurrency = argv.concurrency;
     // Check if path is a directory or file
     const stats = fs.statSync(audioPath);
     const isDirectory = stats.isDirectory();
@@ -150,8 +164,7 @@ async function run() {
         const results = [];
         let successCount = 0;
         let failCount = 0;
-        for (let i = 0; i < audioFiles.length; i++) {
-            const audioFile = audioFiles[i];
+        await (0, batchRunner_1.runWithConcurrency)(audioFiles, concurrency, async (audioFile, i) => {
             const fileName = path.basename(audioFile);
             console.log(`\n[${i + 1}/${audioFiles.length}] Processing: ${fileName}`);
             try {
@@ -165,7 +178,7 @@ async function run() {
                 results.push({ success: false, file: audioFile, error: errorMessage });
                 failCount++;
             }
-        }
+        });
         // Summary
         console.log("\n" + "=".repeat(60));
         console.log("Processing Summary:");
