@@ -38,6 +38,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.hasBeenAnalyzed = hasBeenAnalyzed;
 exports.checkHasBeenAnalyzedBatch = checkHasBeenAnalyzedBatch;
+exports.resetRateLimitCooldown = resetRateLimitCooldown;
 exports.analyzeSong = analyzeSong;
 exports.testApiKey = testApiKey;
 exports.readMetadata = readMetadata;
@@ -112,6 +113,24 @@ function checkIsLocalDev() {
     return true;
 }
 const RAPIDAPI_HOST = "ai-music-analyst.p.rapidapi.com";
+const RATE_LIMIT_BASE_DELAY_MS = 2000;
+let rateLimitCooldownUntil = 0;
+async function waitForRateLimitCooldown() {
+    let remaining = rateLimitCooldownUntil - Date.now();
+    while (remaining > 0) {
+        await new Promise((resolve) => setTimeout(resolve, remaining));
+        remaining = rateLimitCooldownUntil - Date.now();
+    }
+}
+function setRateLimitCooldown(delayMs) {
+    const target = Date.now() + delayMs;
+    if (target > rateLimitCooldownUntil) {
+        rateLimitCooldownUntil = target;
+    }
+}
+function resetRateLimitCooldown() {
+    rateLimitCooldownUntil = 0;
+}
 const MAX_AUDIO_FILE_SIZE = 20 * 1024 * 1024; // 20MB
 function validateFilePath(filePath) {
     const resolved = path.resolve(filePath);
@@ -183,6 +202,7 @@ async function analyzeSong(audioPath, prompt) {
     let attempt = 0;
     let lastError = null;
     while (attempt <= maxRetries) {
+        await waitForRateLimitCooldown();
         let response;
         try {
             response = await fetch(apiUrl, {
@@ -196,7 +216,7 @@ async function analyzeSong(audioPath, prompt) {
             attempt++;
             // Wait before retrying (e.g. 2s, 4s)
             if (attempt <= maxRetries) {
-                await new Promise((resolve) => setTimeout(resolve, attempt * 2000));
+                await new Promise((resolve) => setTimeout(resolve, attempt * RATE_LIMIT_BASE_DELAY_MS));
             }
             continue;
         }
@@ -209,9 +229,14 @@ async function analyzeSong(audioPath, prompt) {
                 throw lastError; // Client errors (except 429) fail immediately
             }
             attempt++;
-            // Wait before retrying (e.g. 2s, 4s)
-            if (attempt <= maxRetries) {
-                await new Promise((resolve) => setTimeout(resolve, attempt * 2000));
+            if (response.status === 429) {
+                // Activate shared cooldown so peer workers pause before dispatching new uploads
+                const cooldownMs = Math.min(attempt, maxRetries) * RATE_LIMIT_BASE_DELAY_MS;
+                setRateLimitCooldown(cooldownMs);
+            }
+            else if (attempt <= maxRetries) {
+                // Wait before retrying (e.g. 2s, 4s)
+                await new Promise((resolve) => setTimeout(resolve, attempt * RATE_LIMIT_BASE_DELAY_MS));
             }
             continue;
         }

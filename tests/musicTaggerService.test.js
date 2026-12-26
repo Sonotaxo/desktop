@@ -320,3 +320,144 @@ test("batch scanning keeps event loop responsive (fails if sync fs.readFileSync 
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("analyzeSong activates shared HTTP 429 cooldown window before peer workers dispatch subsequent requests", async () => {
+  const tmpDir = createTempDir();
+  const origFetch = global.fetch;
+  svc.resetRateLimitCooldown();
+
+  try {
+    const track1 = path.join(tmpDir, "track-1.mp3");
+    const track2 = path.join(tmpDir, "track-2.mp3");
+    fs.copyFileSync(FIXTURE_MP3, track1);
+    fs.copyFileSync(FIXTURE_MP3, track2);
+
+    const callTimestamps = [];
+    let callCount = 0;
+
+    global.fetch = async () => {
+      const now = Date.now();
+      callCount++;
+      callTimestamps.push(now);
+
+      if (callCount === 1) {
+        return {
+          ok: false,
+          status: 429,
+          text: async () => "Too Many Requests",
+        };
+      }
+
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ schemaVersion: 20, summary: `ok-${callCount}` }),
+      };
+    };
+
+    const firstStart = Date.now();
+    const p1 = svc.analyzeSong(track1);
+
+    // Wait briefly so track1 hits 429 and sets the 2000ms shared cooldown window
+    await new Promise((r) => setTimeout(r, 50));
+    const p2 = svc.analyzeSong(track2);
+
+    const [r1, r2] = await Promise.all([p1, p2]);
+    assert.equal(r1.schemaVersion, 20);
+    assert.equal(r2.schemaVersion, 20);
+    assert.equal(callTimestamps.length, 3, "Expected 1 initial 429 + 1 retry + 1 peer request");
+
+    // Both the peer worker (call 2) and retry (call 3) must wait for the ~2000ms cooldown
+    const first429At = callTimestamps[0];
+    assert.ok(
+      callTimestamps[1] - first429At >= 1850,
+      `Expected peer request to wait for 429 cooldown (>=1850ms), got ${callTimestamps[1] - first429At}ms`
+    );
+    assert.ok(
+      callTimestamps[2] - first429At >= 1850,
+      `Expected retry request to wait for 429 cooldown (>=1850ms), got ${callTimestamps[2] - first429At}ms`
+    );
+    assert.ok(Date.now() - firstStart >= 1850);
+  } finally {
+    global.fetch = origFetch;
+    svc.resetRateLimitCooldown();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("analyzeSong fails immediately on non-429 4xx errors without retry or cooldown", async () => {
+  const tmpDir = createTempDir();
+  const origFetch = global.fetch;
+  svc.resetRateLimitCooldown();
+
+  try {
+    const track = path.join(tmpDir, "bad-request.mp3");
+    fs.copyFileSync(FIXTURE_MP3, track);
+
+    let fetchCalls = 0;
+    global.fetch = async () => {
+      fetchCalls++;
+      return {
+        ok: false,
+        status: 400,
+        text: async () => "Bad Request",
+      };
+    };
+
+    const start = performance.now();
+    await assert.rejects(
+      () => svc.analyzeSong(track),
+      /Backend request failed with status 400: Bad Request/
+    );
+    const elapsed = performance.now() - start;
+
+    assert.equal(fetchCalls, 1, "Non-429 4xx error must not be retried");
+    assert.ok(elapsed < 500, `Expected immediate failure, took ${elapsed}ms`);
+  } finally {
+    global.fetch = origFetch;
+    svc.resetRateLimitCooldown();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("regression: 6-track mocked analyzeSong batch completes in less than 50% of sequential wall-clock time", async () => {
+  const { runWithConcurrency, DEFAULT_BATCH_CONCURRENCY } = require("../src/shared/batchRunner.js");
+  const tmpDir = createTempDir();
+  const origFetch = global.fetch;
+  svc.resetRateLimitCooldown();
+
+  try {
+    const tracks = [];
+    for (let i = 0; i < 6; i++) {
+      const dest = path.join(tmpDir, `batch-${i}.mp3`);
+      fs.copyFileSync(FIXTURE_MP3, dest);
+      tracks.push(dest);
+    }
+
+    global.fetch = async () => {
+      await new Promise((r) => setTimeout(r, 80));
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ schemaVersion: 20, summary: "mock" }),
+      };
+    };
+
+    const seqStart = performance.now();
+    await runWithConcurrency(tracks, 1, async (t) => svc.analyzeSong(t));
+    const seqMs = performance.now() - seqStart;
+
+    const concStart = performance.now();
+    await runWithConcurrency(tracks, DEFAULT_BATCH_CONCURRENCY, async (t) => svc.analyzeSong(t));
+    const concMs = performance.now() - concStart;
+
+    assert.ok(
+      concMs < seqMs * 0.5,
+      `Expected concurrent batch (${concMs.toFixed(1)}ms) to be < 50% of sequential (${seqMs.toFixed(1)}ms)`
+    );
+  } finally {
+    global.fetch = origFetch;
+    svc.resetRateLimitCooldown();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

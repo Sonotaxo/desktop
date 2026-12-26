@@ -79,6 +79,28 @@ function checkIsLocalDev(): boolean {
 }
 
 const RAPIDAPI_HOST = "ai-music-analyst.p.rapidapi.com";
+const RATE_LIMIT_BASE_DELAY_MS = 2000;
+
+let rateLimitCooldownUntil = 0;
+
+async function waitForRateLimitCooldown(): Promise<void> {
+  let remaining = rateLimitCooldownUntil - Date.now();
+  while (remaining > 0) {
+    await new Promise((resolve) => setTimeout(resolve, remaining));
+    remaining = rateLimitCooldownUntil - Date.now();
+  }
+}
+
+function setRateLimitCooldown(delayMs: number): void {
+  const target = Date.now() + delayMs;
+  if (target > rateLimitCooldownUntil) {
+    rateLimitCooldownUntil = target;
+  }
+}
+
+export function resetRateLimitCooldown(): void {
+  rateLimitCooldownUntil = 0;
+}
 
 
 const MAX_AUDIO_FILE_SIZE = 20 * 1024 * 1024; // 20MB
@@ -172,6 +194,8 @@ export async function analyzeSong(
   let lastError: Error | null = null;
 
   while (attempt <= maxRetries) {
+    await waitForRateLimitCooldown();
+
     let response: Response;
     try {
       response = await fetch(apiUrl, {
@@ -184,7 +208,9 @@ export async function analyzeSong(
       attempt++;
       // Wait before retrying (e.g. 2s, 4s)
       if (attempt <= maxRetries) {
-        await new Promise((resolve) => setTimeout(resolve, attempt * 2000));
+        await new Promise((resolve) =>
+          setTimeout(resolve, attempt * RATE_LIMIT_BASE_DELAY_MS)
+        );
       }
       continue;
     }
@@ -200,9 +226,15 @@ export async function analyzeSong(
         throw lastError; // Client errors (except 429) fail immediately
       }
       attempt++;
-      // Wait before retrying (e.g. 2s, 4s)
-      if (attempt <= maxRetries) {
-        await new Promise((resolve) => setTimeout(resolve, attempt * 2000));
+      if (response.status === 429) {
+        // Activate shared cooldown so peer workers pause before dispatching new uploads
+        const cooldownMs = Math.min(attempt, maxRetries) * RATE_LIMIT_BASE_DELAY_MS;
+        setRateLimitCooldown(cooldownMs);
+      } else if (attempt <= maxRetries) {
+        // Wait before retrying (e.g. 2s, 4s)
+        await new Promise((resolve) =>
+          setTimeout(resolve, attempt * RATE_LIMIT_BASE_DELAY_MS)
+        );
       }
       continue;
     }
