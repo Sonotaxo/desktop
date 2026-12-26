@@ -264,9 +264,90 @@ async function testApiKey(apiKey) {
         return { valid: false, message: `Request failed: ${msg}` };
     }
 }
+const ID3V2_HEADER_SIZE = 10;
+const ID3V2_FOOTER_SIZE = 10;
+const ID3V2_FOOTER_FLAG = 0x10;
+function isValidId3v2Header(header) {
+    if (header.length < ID3V2_HEADER_SIZE) {
+        return false;
+    }
+    if (header[0] !== 0x49 || header[1] !== 0x44 || header[2] !== 0x33) {
+        return false;
+    }
+    if ((header[3] !== 0x02 && header[3] !== 0x03 && header[3] !== 0x04) ||
+        header[4] !== 0x00) {
+        return false;
+    }
+    return ((header[6] | header[7] | header[8] | header[9]) & 0x80) === 0;
+}
+function decodeSynchsafeInt(buffer, offset) {
+    return (((buffer[offset] & 0x7f) << 21) |
+        ((buffer[offset + 1] & 0x7f) << 14) |
+        ((buffer[offset + 2] & 0x7f) << 7) |
+        (buffer[offset + 3] & 0x7f));
+}
+function encodeSynchsafeInt(size, target, offset) {
+    target[offset] = (size >> 21) & 0x7f;
+    target[offset + 1] = (size >> 14) & 0x7f;
+    target[offset + 2] = (size >> 7) & 0x7f;
+    target[offset + 3] = size & 0x7f;
+}
+async function readId3v2TagBuffer(filePath) {
+    const handle = await fs.promises.open(filePath, "r");
+    try {
+        const header = Buffer.allocUnsafe(ID3V2_HEADER_SIZE);
+        let headerBytesRead = 0;
+        while (headerBytesRead < ID3V2_HEADER_SIZE) {
+            const { bytesRead } = await handle.read(header, headerBytesRead, ID3V2_HEADER_SIZE - headerBytesRead, headerBytesRead);
+            if (bytesRead === 0) {
+                return null;
+            }
+            headerBytesRead += bytesRead;
+        }
+        if (!isValidId3v2Header(header)) {
+            return null;
+        }
+        const version = header[3];
+        const flags = header[5];
+        const declaredBodySize = decodeSynchsafeInt(header, 6);
+        const hasFooter = version === 4 && (flags & ID3V2_FOOTER_FLAG) !== 0;
+        const declaredTotalSize = ID3V2_HEADER_SIZE + declaredBodySize + (hasFooter ? ID3V2_FOOTER_SIZE : 0);
+        const stats = await handle.stat();
+        const targetSize = Math.min(declaredTotalSize, stats.size);
+        if (targetSize <= ID3V2_HEADER_SIZE) {
+            if (declaredBodySize > 0) {
+                encodeSynchsafeInt(0, header, 6);
+            }
+            return header;
+        }
+        const tagBuffer = Buffer.allocUnsafe(targetSize);
+        header.copy(tagBuffer, 0, 0, ID3V2_HEADER_SIZE);
+        let totalBytesRead = ID3V2_HEADER_SIZE;
+        while (totalBytesRead < targetSize) {
+            const { bytesRead } = await handle.read(tagBuffer, totalBytesRead, targetSize - totalBytesRead, totalBytesRead);
+            if (bytesRead === 0) {
+                break;
+            }
+            totalBytesRead += bytesRead;
+        }
+        const finalBuffer = totalBytesRead === targetSize ? tagBuffer : tagBuffer.subarray(0, totalBytesRead);
+        const actualBodySize = Math.max(0, totalBytesRead - ID3V2_HEADER_SIZE);
+        if (actualBodySize < declaredBodySize) {
+            encodeSynchsafeInt(actualBodySize, finalBuffer, 6);
+        }
+        return finalBuffer;
+    }
+    finally {
+        await handle.close();
+    }
+}
 async function readMetadata(audioPath) {
     const resolved = await validateFilePathAsync(audioPath);
-    return node_id3_1.default.Promise.read(resolved);
+    const tagBuffer = await readId3v2TagBuffer(resolved);
+    if (!tagBuffer) {
+        return node_id3_1.default.Promise.read(Buffer.alloc(0));
+    }
+    return node_id3_1.default.Promise.read(tagBuffer);
 }
 async function readAnalysisFromFile(audioPath) {
     const resolved = path.resolve(audioPath);

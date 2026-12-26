@@ -320,3 +320,252 @@ test("batch scanning keeps event loop responsive (fails if sync fs.readFileSync 
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+function encodeSynchsafe(size) {
+  return Buffer.from([
+    (size >> 21) & 0x7f,
+    (size >> 14) & 0x7f,
+    (size >> 7) & 0x7f,
+    size & 0x7f,
+  ]);
+}
+
+function buildTextFrame(frameId, text, version = 3) {
+  const payload = Buffer.concat([Buffer.from([0x03]), Buffer.from(text, "utf8")]);
+  const header = Buffer.alloc(10);
+  header.write(frameId, 0, 4, "ascii");
+  if (version === 4) {
+    encodeSynchsafe(payload.length).copy(header, 4);
+  } else {
+    header.writeUInt32BE(payload.length, 4);
+  }
+  return Buffer.concat([header, payload]);
+}
+
+test("readMetadata matches NodeID3.Promise.read on tagged MP3s including TXXX and comment frames", async () => {
+  const tmpDir = createTempDir();
+  try {
+    const fixtureCopy = path.join(tmpDir, "fixture.mp3");
+    fs.copyFileSync(FIXTURE_MP3, fixtureCopy);
+
+    const [actualFixture, expectedFixture] = await Promise.all([
+      svc.readMetadata(fixtureCopy),
+      NodeID3.Promise.read(fixtureCopy),
+    ]);
+    assert.deepEqual(actualFixture, expectedFixture);
+
+    const enriched = path.join(tmpDir, "enriched.mp3");
+    fs.copyFileSync(FIXTURE_MP3, enriched);
+    NodeID3.update(
+      {
+        title: "Parity Track",
+        artist: "Sonotaxo Test",
+        encodedBy: "AI Music Tagger",
+        comment: { language: "eng", text: "#techno #peak-time" },
+        userDefinedText: [
+          { description: "Schema Version", value: "20" },
+          { description: "Energy", value: "8" },
+        ],
+      },
+      enriched
+    );
+
+    const [actualEnriched, expectedEnriched] = await Promise.all([
+      svc.readMetadata(enriched),
+      NodeID3.Promise.read(enriched),
+    ]);
+    assert.deepEqual(actualEnriched, expectedEnriched);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("readMetadata handles ID3v2.3 extended headers and ID3v2.4 footer flags identically to NodeID3", async () => {
+  const tmpDir = createTempDir();
+  try {
+    // ID3v2.3 with extended header flag (0x40): 4-byte ext header size (6) + 6 bytes payload
+    const extHeader = Buffer.alloc(10);
+    extHeader.writeUInt32BE(6, 0);
+    const v23Frame = buildTextFrame("TIT2", "Extended Header Title", 3);
+    const v23Body = Buffer.concat([extHeader, v23Frame]);
+    const v23Header = Buffer.concat([
+      Buffer.from([0x49, 0x44, 0x33, 0x03, 0x00, 0x40]),
+      encodeSynchsafe(v23Body.length),
+    ]);
+    const audioTail = Buffer.alloc(64 * 1024, 0xaa);
+    const v23Path = path.join(tmpDir, "v23-ext.mp3");
+    fs.writeFileSync(v23Path, Buffer.concat([v23Header, v23Body, audioTail]));
+
+    const [actualV23, expectedV23] = await Promise.all([
+      svc.readMetadata(v23Path),
+      NodeID3.Promise.read(v23Path),
+    ]);
+    assert.equal(actualV23.title, "Extended Header Title");
+    assert.deepEqual(actualV23, expectedV23);
+
+    // ID3v2.4 with footer flag (0x10): 10-byte footer ("3DI"...) follows the declared body
+    const v24Frame = buildTextFrame("TIT2", "Footer Flag Title", 4);
+    const v24Header = Buffer.concat([
+      Buffer.from([0x49, 0x44, 0x33, 0x04, 0x00, 0x10]),
+      encodeSynchsafe(v24Frame.length),
+    ]);
+    const v24Footer = Buffer.concat([
+      Buffer.from([0x33, 0x44, 0x49, 0x04, 0x00, 0x10]),
+      encodeSynchsafe(v24Frame.length),
+    ]);
+    const v24Path = path.join(tmpDir, "v24-footer.mp3");
+    fs.writeFileSync(v24Path, Buffer.concat([v24Header, v24Frame, v24Footer, audioTail]));
+
+    const expectedReadBytes = v24Header.length + v24Frame.length + v24Footer.length;
+    let totalBytesRead = 0;
+    const origOpen = fs.promises.open;
+    fs.promises.open = async (...args) => {
+      const handle = await origOpen.apply(fs.promises, args);
+      const origRead = handle.read.bind(handle);
+      handle.read = async (...readArgs) => {
+        const res = await origRead(...readArgs);
+        totalBytesRead += res.bytesRead;
+        return res;
+      };
+      return handle;
+    };
+
+    let actualV24;
+    try {
+      actualV24 = await svc.readMetadata(v24Path);
+    } finally {
+      fs.promises.open = origOpen;
+    }
+
+    const expectedV24 = await NodeID3.Promise.read(v24Path);
+    assert.equal(actualV24.title, "Footer Flag Title");
+    assert.deepEqual(actualV24, expectedV24);
+    assert.equal(totalBytesRead, expectedReadBytes);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("readMetadata safely clamps truncated and corrupt oversized ID3v2 headers", async () => {
+  const tmpDir = createTempDir();
+  try {
+    // Corrupt oversized header declaring max 28-bit synchsafe size (~256 MiB) on a tiny file
+    const validFrame = buildTextFrame("TIT2", "Surviving Frame", 3);
+    const corruptHeader = Buffer.from([
+      0x49, 0x44, 0x33, // "ID3"
+      0x03, 0x00,       // v2.3.0
+      0x00,             // flags
+      0x7f, 0x7f, 0x7f, 0x7f, // ~256 MiB declared body size
+    ]);
+    const truncatedTail = Buffer.from("TPE1\x00\x00\x00\x50\x00\x00partial", "latin1");
+    const corruptPath = path.join(tmpDir, "corrupt-oversized.mp3");
+    fs.writeFileSync(corruptPath, Buffer.concat([corruptHeader, validFrame, truncatedTail]));
+
+    const corruptTags = await svc.readMetadata(corruptPath);
+    assert.equal(corruptTags.title, "Surviving Frame");
+
+    // Truncated header (< 10 bytes) returns empty tag object
+    const shortPath = path.join(tmpDir, "short.mp3");
+    fs.writeFileSync(shortPath, Buffer.from("ID3\x03\x00", "latin1"));
+    assert.deepEqual(await svc.readMetadata(shortPath), { raw: {} });
+
+    // Header with invalid synchsafe size (bit 7 set) returns empty tag object
+    const badSynchsafePath = path.join(tmpDir, "bad-synchsafe.mp3");
+    fs.writeFileSync(
+      badSynchsafePath,
+      Buffer.from([0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x80, 0x00, 0x00, 0x10, 0x00, 0x00])
+    );
+    assert.deepEqual(await svc.readMetadata(badSynchsafePath), { raw: {} });
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("readMetadata returns empty tags for non-ID3 FLAC/WAV and never calls fs.readFile on large audio files", async () => {
+  const tmpDir = createTempDir();
+  try {
+    const twoMiB = 2 * 1024 * 1024;
+
+    const flacPath = path.join(tmpDir, "large.flac");
+    const flacBuf = Buffer.alloc(twoMiB);
+    flacBuf.write("fLaC", 0, "ascii");
+    fs.writeFileSync(flacPath, flacBuf);
+
+    const wavPath = path.join(tmpDir, "large.wav");
+    const wavBuf = Buffer.alloc(twoMiB);
+    wavBuf.write("RIFF", 0, "ascii");
+    wavBuf.write("WAVE", 8, "ascii");
+    fs.writeFileSync(wavPath, wavBuf);
+
+    const largeMp3Path = path.join(tmpDir, "large-tagged.mp3");
+    const id3Tag = NodeID3.create({
+      title: "Large Track",
+      encodedBy: "AI Music Tagger",
+    });
+    fs.writeFileSync(largeMp3Path, Buffer.concat([id3Tag, Buffer.alloc(twoMiB, 0x55)]));
+
+    let readFileCalls = 0;
+    let promisesReadFileCalls = 0;
+    let openCalls = 0;
+    let closeCalls = 0;
+    const bytesByPath = new Map();
+
+    const origReadFile = fs.readFile;
+    const origPromisesReadFile = fs.promises.readFile;
+    const origOpen = fs.promises.open;
+
+    fs.readFile = (...args) => {
+      readFileCalls++;
+      return origReadFile.apply(fs, args);
+    };
+    fs.promises.readFile = (...args) => {
+      promisesReadFileCalls++;
+      return origPromisesReadFile.apply(fs.promises, args);
+    };
+    fs.promises.open = async (filePath, ...rest) => {
+      openCalls++;
+      const handle = await origOpen.call(fs.promises, filePath, ...rest);
+      const origRead = handle.read.bind(handle);
+      const origClose = handle.close.bind(handle);
+      handle.read = async (...readArgs) => {
+        const res = await origRead(...readArgs);
+        bytesByPath.set(filePath, (bytesByPath.get(filePath) || 0) + res.bytesRead);
+        return res;
+      };
+      handle.close = async (...closeArgs) => {
+        closeCalls++;
+        return origClose(...closeArgs);
+      };
+      return handle;
+    };
+
+    try {
+      const flacTags = await svc.readMetadata(flacPath);
+      const wavTags = await svc.readMetadata(wavPath);
+      const mp3Tags = await svc.readMetadata(largeMp3Path);
+
+      assert.deepEqual(flacTags, { raw: {} });
+      assert.deepEqual(wavTags, { raw: {} });
+      assert.equal(mp3Tags.title, "Large Track");
+      assert.equal(mp3Tags.encodedBy, "AI Music Tagger");
+    } finally {
+      fs.readFile = origReadFile;
+      fs.promises.readFile = origPromisesReadFile;
+      fs.promises.open = origOpen;
+    }
+
+    assert.equal(readFileCalls, 0, "Expected zero fs.readFile calls in readMetadata");
+    assert.equal(promisesReadFileCalls, 0, "Expected zero fs.promises.readFile calls in readMetadata");
+    assert.equal(openCalls, 3, "Expected fs.promises.open to be called once per file");
+    assert.equal(closeCalls, 3, "Expected every opened file handle to be closed");
+    assert.equal(bytesByPath.get(flacPath), 10, "Expected only 10 header bytes read for non-ID3 FLAC");
+    assert.equal(bytesByPath.get(wavPath), 10, "Expected only 10 header bytes read for non-ID3 WAV");
+    assert.equal(
+      bytesByPath.get(largeMp3Path),
+      id3Tag.length,
+      "Expected only ID3v2 header and tag body bytes read for large tagged MP3"
+    );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
